@@ -1,0 +1,10 @@
+[
+  { "name": "Linuxiac", "url": "https://linuxiac.com/feed/" },
+  {
+    "name": "FreshRSS releases",
+    "url": "https://github.com/FreshRSS/FreshRSS/releases.atom",
+    "icon": "https://github.com/favicon.ico"
+  },
+  { "name": "It's FOSS", "url": "https://itsfoss.com/rss/" },
+  { "name": "Raspberry Pi", "url": "https://www.raspberrypi.com/news/feed/" }
+]

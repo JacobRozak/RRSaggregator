@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RSS feed</title>
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main>
+    <h1 class="visually-hidden">RSS feed</h1>
+    <ul id="errors" role="alert"></ul>
+    <p id="status" role="status">Loading feeds…</p>
+    <div id="feed"></div>
+  </main>
+
+  <template id="entry">
+    <li class="entry">
+      <header>
+        <button type="button" class="icon read-toggle">
+          <svg class="closed" viewBox="0 0 16 16"><path d="M1.5 3.5h13v9.5h-13zM4 6l4 3.5L12 6"/></svg>
+          <svg class="opened" viewBox="0 0 16 16"><path d="M1.5 6.5 8 1.5l6.5 5v8h-13zM4 8.5l4 3 4-3"/></svg>
+        </button>
+        <button type="button" class="icon star-toggle">
+          <svg viewBox="0 0 16 16"><path d="m8 1.5 2 4.3 4.7.6-3.5 3.2.9 4.7L8 12l-4.1 2.3.9-4.7L1.3 6.4 6 5.8z"/></svg>
+        </button>
+        <span class="feed"><img alt=""><span class="feed-name"></span></span>
+        <h3><button type="button" class="toggle" aria-expanded="false"></button></h3>
+        <time><span class="long"></span><span class="short"></span></time>
+        <a class="icon external" target="_blank" rel="noopener noreferrer" title="Open original" aria-label="Open original">
+          <svg viewBox="0 0 16 16"><path d="M6.5 3h-4v10.5H13v-4M9 2h5v5M14 2 7.5 8.5"/></svg>
+        </a>
+      </header>
+      <article hidden>
+        <h4><a target="_blank" rel="noopener noreferrer"></a></h4>
+        <p class="meta"><img alt=""><span class="feed-name"></span><span class="author"></span><time></time></p>
+        <div class="content"></div>
+        <p class="more"><a target="_blank" rel="noopener noreferrer">Read the full article on the original site</a></p>
+        <ul class="tags" aria-label="Tags"></ul>
+      </article>
+    </li>
+  </template>
+</body>
+</html>

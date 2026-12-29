@@ -8,12 +8,15 @@ const text = (node, name) => child(node, name)?.textContent.trim() ?? '';
 const escapeTags = (value) => value.replace(/</g, '&lt;');
 const htmlToText = (html) => new DOMParser().parseFromString(html, 'text/html').body.textContent.trim();
 
-/** Parses RSS 2.0 or Atom into a list of articles. */
+/** Parses RSS 2.0 or Atom into the feed's own name and a list of articles. */
 export function parseFeed(xml, feed) {
   const root = new DOMParser().parseFromString(xml.trim(), 'text/xml').documentElement;
-  if (root.nodeName === 'rss') return parseRss(child(root, 'channel'), feed);
-  if (root.nodeName === 'feed') return parseAtom(root, feed);
-  throw new Error('not a valid RSS or Atom feed');
+  // Browsers report broken XML with this element, and Chrome keeps the part it could read next to it.
+  const isBroken = root.closest('parsererror') || root.querySelector('parsererror');
+  const channel = !isBroken && root.nodeName === 'rss' && child(root, 'channel');
+  if (channel) return { name: rssText(channel, 'title'), articles: parseRss(channel, feed) };
+  if (!isBroken && root.nodeName === 'feed') return { name: atomText(root, 'title'), articles: parseAtom(root, feed) };
+  throw new Error('This address is not a valid RSS or Atom feed');
 }
 
 function parseRss(channel, feed) {
@@ -23,7 +26,7 @@ function parseRss(channel, feed) {
     return article(feed, icon, {
       id: text(item, 'guid'),
       link: text(item, 'link') || text(item, 'guid'),
-      title: htmlToText(escapeTags(text(item, 'title'))),
+      title: rssText(item, 'title'),
       author: text(item, 'dc:creator') || text(item, 'author'),
       date: text(item, 'pubDate') || text(item, 'dc:date'),
       html: full || text(item, 'description'),
@@ -41,8 +44,8 @@ function parseAtom(root, feed) {
     return article(feed, icon, {
       id: text(entry, 'id'),
       link: link?.getAttribute('href'),
-      title: htmlToText(atomHtml(child(entry, 'title'))),
-      author: children(entry, 'author').map((author) => text(author, 'name')).join(', '),
+      title: atomText(entry, 'title'),
+      author: atomAuthors(entry) || atomAuthors(root),
       date: text(entry, 'published') || text(entry, 'updated'),
       html: full || atomHtml(child(entry, 'summary')),
       isFull: Boolean(full),
@@ -50,6 +53,11 @@ function parseAtom(root, feed) {
     });
   });
 }
+
+// RSS titles are plain text, but many feeds escape their entities twice.
+const rssText = (node, name) => htmlToText(escapeTags(text(node, name)));
+const atomText = (node, name) => htmlToText(atomHtml(child(node, name)));
+const atomAuthors = (node) => children(node, 'author').map((author) => text(author, 'name')).join(', ');
 
 /** Atom text can be plain text (the default), escaped HTML or inline XHTML. */
 function atomHtml(node) {
@@ -67,7 +75,7 @@ function article(feed, icon, fields) {
     ...fields,
     id: `${feed.url} ${fields.id || link || fields.title}`,
     feedName: feed.name,
-    icon: safeUrl(icon, feed.url),
+    icon: safeUrl(icon || '/favicon.ico', icon ? feed.url : link || feed.url),
     link,
     title: fields.title || 'Untitled',
     date: isNaN(date) ? null : date,

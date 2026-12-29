@@ -74,7 +74,7 @@ function article(feed, icon, fields) {
   return {
     ...fields,
     id: `${feed.url} ${fields.id || link || fields.title}`,
-    feedName: feed.name,
+    feed,
     icon: safeUrl(icon || '/favicon.ico', icon ? feed.url : link || feed.url),
     link,
     title: fields.title || 'Untitled',

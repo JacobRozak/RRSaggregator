@@ -103,12 +103,10 @@ async function checkFeed(input) {
 
 let lastWrite = Promise.resolve();
 
-/** Appends a feed to feeds.json. Writes run one at a time and replace the file in a single step. */
-function saveFeed(feed, finalUrl) {
+/** Rewrites feeds.json with what `change` returns. Writes run one at a time and replace the file in a single step. */
+function updateFeeds(change) {
   const write = lastWrite.then(async () => {
-    const feeds = await readFeeds();
-    checkNotAdded(feeds, feed.url, finalUrl);
-    feeds.push(feed);
+    const feeds = change(await readFeeds());
     const temporary = new URL('feeds.json.tmp', FEEDS);
     await writeFile(temporary, `${JSON.stringify(feeds, null, 2)}\n`);
     await rename(temporary, FEEDS);
@@ -121,15 +119,24 @@ async function handle(request) {
   checkHost(request);
   const path = request.url.split('?')[0];
 
-  if (request.method === 'POST') {
+  if (request.method === 'POST' || request.method === 'DELETE') {
     checkSameOrigin(request);
     const body = await readJson(request);
+    if (request.method === 'DELETE' && path === '/feeds') {
+      // Succeeds as well when the feed is already gone, for example because another tab deleted it.
+      await updateFeeds((feeds) => feeds.filter(({ url }) => url !== body.url));
+      return ['application/json', '{}'];
+    }
+    if (request.method === 'DELETE') throw new HttpError(404, 'Not found');
     // The page parses the checked XML with the browser's parser, then saves the feed under the name it found.
     if (path === '/feeds/check') return ['text/plain', (await checkFeed(body.url)).xml];
     if (path === '/feeds') {
       const { url, finalUrl } = await checkFeed(body.url);
       const name = String(body.name ?? '').trim().slice(0, MAX_NAME_LENGTH) || new URL(url).hostname;
-      await saveFeed({ name, url }, finalUrl);
+      await updateFeeds((feeds) => {
+        checkNotAdded(feeds, url, finalUrl);
+        return [...feeds, { name, url }];
+      });
       return ['application/json', JSON.stringify({ name, url })];
     }
   }
@@ -139,8 +146,8 @@ async function handle(request) {
       const [file, type] = FILES[path];
       return [type, await readFile(new URL(file, import.meta.url))];
     }
-    const index = /^\/feeds\/(\d+)$/.exec(path)?.[1];
-    const feed = index && (await readFeeds())[index];
+    const url = path === '/feed' && new URL(request.url, 'http://localhost').searchParams.get('url');
+    const feed = url && (await readFeeds()).find((listed) => listed.url === url);
     if (feed) {
       const { xml } = await fetchFeed(feed.url).catch((error) => {
         throw new HttpError(502, error.message);

@@ -12,6 +12,7 @@
   <header id="top">
     <h1 class="visually-hidden">RSS feed</h1>
     <button type="button" id="add-feed" class="primary">Add feed<span aria-hidden="true">+</span></button>
+    <button type="button" id="manage-feeds" class="secondary">Feeds</button>
     <p id="added" role="status"></p>
   </header>
 
@@ -22,10 +23,19 @@
       <input id="feed-url" type="url" placeholder="https://example.com/feed.xml" autocomplete="off" aria-describedby="add-error">
       <p id="add-error" role="alert"></p>
       <div class="actions">
-        <button type="button" class="cancel">Cancel</button>
+        <button type="button" class="secondary cancel">Cancel</button>
         <button type="submit" class="primary">Add</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="feeds-dialog" aria-labelledby="feeds-title">
+    <h2 id="feeds-title">Feeds</h2>
+    <ul id="feed-list"></ul>
+    <p id="feed-list-status" role="status"></p>
+    <div class="actions">
+      <button type="button" class="secondary close" autofocus>Close</button>
+    </div>
   </dialog>
 
   <main>
@@ -33,6 +43,21 @@
     <p id="status" role="status">Loading feeds…</p>
     <div id="feed"></div>
   </main>
+
+  <template id="feed-row">
+    <li>
+      <img alt="">
+      <div class="details">
+        <p class="name"></p>
+        <p class="url"></p>
+        <p class="question" hidden></p>
+        <p class="error" role="alert"></p>
+      </div>
+      <button type="button" class="secondary delete">Delete</button>
+      <button type="button" class="secondary keep" hidden>Cancel</button>
+      <button type="button" class="danger confirm" hidden>Delete</button>
+    </li>
+  </template>
 
   <template id="entry">
     <li class="entry">

@@ -9,8 +9,26 @@
   <script type="module" src="app.js"></script>
 </head>
 <body>
-  <main>
+  <header id="top">
     <h1 class="visually-hidden">RSS feed</h1>
+    <button type="button" id="add-feed" class="primary">Add feed<span aria-hidden="true">+</span></button>
+    <p id="added" role="status"></p>
+  </header>
+
+  <dialog id="add-dialog" aria-labelledby="add-title">
+    <form novalidate>
+      <h2 id="add-title">Add feed</h2>
+      <label for="feed-url">Feed address (RSS or Atom)</label>
+      <input id="feed-url" type="url" placeholder="https://example.com/feed.xml" autocomplete="off" aria-describedby="add-error">
+      <p id="add-error" role="alert"></p>
+      <div class="actions">
+        <button type="button" class="cancel">Cancel</button>
+        <button type="submit" class="primary">Add</button>
+      </div>
+    </form>
+  </dialog>
+
+  <main>
     <ul id="errors" role="alert"></ul>
     <p id="status" role="status">Loading feeds…</p>
     <div id="feed"></div>

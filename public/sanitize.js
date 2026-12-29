@@ -1,5 +1,5 @@
 const ALLOWED = new Set(
-  ('a abbr b blockquote br caption cite code dd del details div dl dt em figcaption figure h1 h2 h3 h4 h5 h6 ' +
+  ('a abbr aside b blockquote br caption cite code dd del details div dl dt em figcaption figure h1 h2 h3 h4 h5 h6 ' +
     'hr i img ins kbd li mark ol p picture pre q s samp small span strong sub summary sup table tbody td tfoot th ' +
     'thead tr u ul var').split(' '),
 );
@@ -39,7 +39,8 @@ function copyChildren(source, target, base) {
 
 function copyElement(node, target, base) {
   const tag = node.localName;
-  if (DROPPED.has(tag)) return;
+  // Decorative links, such as the # or link symbol many blogs put after each heading.
+  if (DROPPED.has(tag) || (tag === 'a' && node.getAttribute('aria-hidden') === 'true')) return;
   if (EMBEDS.has(tag)) return target.append(embedLink(node, base));
 
   const href = tag === 'a' && safeUrl(node.getAttribute('href'), base);
@@ -71,7 +72,7 @@ function embedLink(node, base) {
   const link = document.createElement('a');
   // YouTube's /embed/ pages refuse to play outside an iframe.
   setLink(link, url.replace(/^https:\/\/www\.youtube(-nocookie)?\.com\/embed\//, 'https://youtu.be/'));
-  link.textContent = `Open embedded media (${new URL(link.href).hostname})`;
+  link.textContent = `Open embedded content (${new URL(link.href).hostname})`;
   paragraph.append(link);
   return paragraph;
 }

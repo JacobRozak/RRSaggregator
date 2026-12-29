@@ -1,11 +1,14 @@
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { readFile, rename, writeFile } from 'node:fs/promises';
+import { isIP } from 'node:net';
+import { BlockedAddressError, cachedFinalUrl, fetchFeed } from './fetch-feed.mjs';
 
 const PORT = process.env.PORT ?? 3000;
 const HOST = process.env.HOST ?? '127.0.0.1';
-const CACHE_MS = 5 * 60 * 1000;
-const TIMEOUT_MS = 10 * 1000;
+const MAX_BODY_BYTES = 10 * 1024;
+const MAX_NAME_LENGTH = 200;
 
+const FEEDS = new URL('feeds.json', import.meta.url);
 const FILES = {
   '/': ['public/index.html', 'text/html'],
   '/style.css': ['public/style.css', 'text/css'],
@@ -20,33 +23,134 @@ const FILES = {
 // The browser logs a console error for each inline style in feed HTML that this blocks; that is harmless.
 const CSP = "default-src 'self'; img-src 'self' https: http:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-const cache = new Map();
-
-const readLocal = (path) => readFile(new URL(path, import.meta.url));
-
-function decode(bytes, contentType) {
-  const xmlDeclaration = bytes.subarray(0, 200).toString('latin1');
-  const charset =
-    /charset="?([\w-]+)/i.exec(contentType)?.[1] ??
-    /encoding=["']([\w-]+)/i.exec(xmlDeclaration)?.[1] ??
-    'utf-8';
-  return new TextDecoder(charset).decode(bytes);
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
 }
 
-async function fetchFeed(url) {
-  const cached = cache.get(url);
-  if (cached && Date.now() - cached.time < CACHE_MS) return cached.xml;
+const readFeeds = async () => JSON.parse(await readFile(FEEDS, 'utf8'));
 
-  const response = await fetch(url, {
-    headers: { 'User-Agent': 'RRSaggregator/1.0' },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+/** Refuses other names pointed at this server (DNS rebinding). A site can't do that with an IP address. */
+function checkHost({ headers }) {
+  let hostname;
+  try {
+    hostname = new URL(`http://${headers.host}`).hostname;
+  } catch {
+    // Falls through to the refusal below.
+  }
+  const isAddress = isIP(hostname?.replace(/^\[|\]$/g, ''));
+  if (!isAddress && hostname !== 'localhost' && hostname !== HOST) throw new HttpError(403, 'Unexpected Host header');
+}
+
+/** Refuses writes from other websites. Browsers always send Origin with a POST. */
+function checkSameOrigin({ headers }) {
+  let host;
+  try {
+    host = new URL(headers.origin).host;
+  } catch {
+    // Missing or opaque ("null") origin.
+  }
+  if (host !== headers.host) throw new HttpError(403, 'Cross-origin request refused');
+  if (headers['content-type'] !== 'application/json') throw new HttpError(415, 'Expected JSON');
+}
+
+async function readJson(request) {
+  let body = '';
+  for await (const chunk of request) {
+    body += chunk;
+    if (body.length > MAX_BODY_BYTES) throw new HttpError(413, 'Request too large');
+  }
+  try {
+    return Object(JSON.parse(body));
+  } catch {
+    throw new HttpError(400, 'Invalid JSON');
+  }
+}
+
+function normalizeUrl(value) {
+  const url = URL.canParse(value) && new URL(value);
+  if (!url || !['http:', 'https:'].includes(url.protocol)) {
+    throw new HttpError(400, 'Enter a full address starting with http:// or https://');
+  }
+  url.hash = '';
+  return url.href;
+}
+
+function checkNotAdded(feeds, ...urls) {
+  const known = feeds.flatMap(({ url }) => [url, URL.canParse(url) && new URL(url).href, cachedFinalUrl(url)]);
+  if (urls.some((url) => known.includes(url))) throw new HttpError(409, 'This feed is already in your list');
+}
+
+function looksLikeFeed(xml) {
+  const start = xml.slice(0, 20_000).replace(/<!--[\s\S]*?-->/g, '');
+  return ['rss', 'feed'].includes(/<([a-z][\w:.-]*)/i.exec(start)?.[1]);
+}
+
+/** Downloads a feed that is not in the list yet, without saving it. */
+async function checkFeed(input) {
+  const url = normalizeUrl(input);
+  checkNotAdded(await readFeeds(), url);
+  const { xml, finalUrl } = await fetchFeed(url).catch((error) => {
+    if (error instanceof BlockedAddressError) throw new HttpError(400, `Not allowed: ${error.message}`);
+    throw new HttpError(502, `Could not reach this address: ${error.message}`);
   });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (!looksLikeFeed(xml)) throw new HttpError(422, 'This address is not an RSS or Atom feed');
+  checkNotAdded(await readFeeds(), url, finalUrl);
+  return { url, xml, finalUrl };
+}
 
-  const bytes = Buffer.from(await response.arrayBuffer());
-  const xml = decode(bytes, response.headers.get('content-type'));
-  cache.set(url, { time: Date.now(), xml });
-  return xml;
+let lastWrite = Promise.resolve();
+
+/** Appends a feed to feeds.json. Writes run one at a time and replace the file in a single step. */
+function saveFeed(feed, finalUrl) {
+  const write = lastWrite.then(async () => {
+    const feeds = await readFeeds();
+    checkNotAdded(feeds, feed.url, finalUrl);
+    feeds.push(feed);
+    const temporary = new URL('feeds.json.tmp', FEEDS);
+    await writeFile(temporary, `${JSON.stringify(feeds, null, 2)}\n`);
+    await rename(temporary, FEEDS);
+  });
+  lastWrite = write.catch(() => {});
+  return write;
+}
+
+async function handle(request) {
+  checkHost(request);
+  const path = request.url.split('?')[0];
+
+  if (request.method === 'POST') {
+    checkSameOrigin(request);
+    const body = await readJson(request);
+    // The page parses the checked XML with the browser's parser, then saves the feed under the name it found.
+    if (path === '/feeds/check') return ['text/plain', (await checkFeed(body.url)).xml];
+    if (path === '/feeds') {
+      const { url, finalUrl } = await checkFeed(body.url);
+      const name = String(body.name ?? '').trim().slice(0, MAX_NAME_LENGTH) || new URL(url).hostname;
+      await saveFeed({ name, url }, finalUrl);
+      return ['application/json', JSON.stringify({ name, url })];
+    }
+  }
+
+  if (request.method === 'GET') {
+    if (Object.hasOwn(FILES, path)) {
+      const [file, type] = FILES[path];
+      return [type, await readFile(new URL(file, import.meta.url))];
+    }
+    const index = /^\/feeds\/(\d+)$/.exec(path)?.[1];
+    const feed = index && (await readFeeds())[index];
+    if (feed) {
+      const { xml } = await fetchFeed(feed.url).catch((error) => {
+        throw new HttpError(502, error.message);
+      });
+      // text/plain stops a hostile feed from being rendered as a page on this origin.
+      return ['text/plain', xml];
+    }
+  }
+
+  throw new HttpError(404, 'Not found');
 }
 
 createServer(async (request, response) => {
@@ -59,27 +163,10 @@ createServer(async (request, response) => {
     });
     response.end(body);
   };
-
   try {
-    const path = request.url.split('?')[0];
-    if (Object.hasOwn(FILES, path)) {
-      const [file, type] = FILES[path];
-      return send(200, type, await readLocal(file));
-    }
-
-    // Clients pick a feed by its position in feeds.json, so they can never supply a URL.
-    const index = /^\/feeds\/(\d+)$/.exec(path)?.[1];
-    const feed = index && JSON.parse(await readLocal('feeds.json'))[index];
-    if (!feed) return send(404, 'text/plain', 'Not found');
-
-    try {
-      // text/plain stops a hostile feed from being rendered as a page on this origin.
-      send(200, 'text/plain', await fetchFeed(feed.url));
-    } catch (error) {
-      send(502, 'text/plain', error.cause?.code ?? error.message);
-    }
+    send(200, ...(await handle(request)));
   } catch (error) {
-    console.error(error);
-    send(500, 'text/plain', 'Server error');
+    if (!(error instanceof HttpError)) console.error(error);
+    send(error.status ?? 500, 'text/plain', error.status ? error.message : 'Server error');
   }
 }).listen(PORT, HOST, () => console.log(`Reading feeds at http://${HOST}:${PORT}`));
